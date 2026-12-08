@@ -11,7 +11,7 @@
   Hermes Tripo gives Hermes [Tripo](https://www.tripo3d.ai)'s 3D generation: text, a photo or a few views become a textured model,
   which Hermes can then rig, animate, retopologize and convert for your engine, your AR viewer or your printer.
 
-  <sub>POWERED BY <a href="https://github.com/NousResearch/hermes-agent">HERMES AGENT</a> &nbsp;·&nbsp; COMMUNITY PLUGIN &nbsp;·&nbsp; VERSION 0.4.1</sub>
+  <sub>POWERED BY <a href="https://github.com/NousResearch/hermes-agent">HERMES AGENT</a> &nbsp;·&nbsp; COMMUNITY PLUGIN &nbsp;·&nbsp; VERSION 0.4.2</sub>
 
   <br /><br />
 
@@ -217,10 +217,11 @@ The installer asks for `TRIPO_API_KEY`. Create one in the [Tripo console](https:
 TRIPO_API_KEY=tsk_...
 ```
 
-For the 3D viewer, turn on the **Desktop** switch for Tripo in Hermes Desktop under **Capabilities → Plugins**. Like
-every Desktop plugin half, it ships switched off.
+For the 3D viewer, turn on the **Desktop** switch for Tripo in Hermes Desktop under **Hermes Market → Plugins**
+(**Capabilities → Plugins** in the classic interface). Like every Desktop plugin half, it ships switched off. Open the
+library from the command palette (**Open Tripo library**), the credits chip, or the Tripo pane in the right panel.
 
-Hermes Tripo needs Hermes Agent 0.21.6 or later. Start a new session, then ask:
+Hermes Tripo needs Hermes Agent 0.21.6 or later. Start a new chat, then ask:
 
 - "Make a low-poly treasure chest for Godot and save it in `assets/`."
 - "Turn ~/photos/mug.jpg into a 3D model."

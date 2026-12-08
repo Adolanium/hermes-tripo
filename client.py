@@ -15,7 +15,7 @@ import httpx
 from .plans import Upload
 
 DEFAULT_BASE = "https://openapi.tripo3d.ai/v3"
-USER_AGENT = "hermes-tripo/0.4.1"
+USER_AGENT = "hermes-tripo/0.4.2"
 TERMINAL = frozenset({"success", "failed", "cancelled", "banned", "expired"})
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp"}
@@ -103,7 +103,7 @@ def base_url() -> str:
 
 def _hint(code: int | None, status: int | None) -> str:
     if code in (1000, 1001) or status == 401:
-        return " Check TRIPO_API_KEY in the Hermes profile's .env, then start a new session."
+        return " Check TRIPO_API_KEY in the Hermes profile's .env, then start a new chat."
     if code == 2010:
         return " The account is out of credits; top up at platform.tripo3d.ai."
     if code in (2000, 1007) or status == 429:
@@ -121,7 +121,7 @@ class Client:
         if not key:
             raise TripoError(
                 "TRIPO_API_KEY is not set. Add it to the Hermes profile's .env "
-                "(~/.hermes/.env) and start a new session."
+                "(~/.hermes/.env) and start a new chat."
             )
         self._http = httpx.Client(
             base_url=base_url(),
