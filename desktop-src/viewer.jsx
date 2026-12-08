@@ -6,6 +6,7 @@
 // library pane shows where each task came from. A status-bar chip shows the Tripo balance and what
 // the focused chat has spent. Data comes from this package's own backend (dashboard/plugin_api.py)
 // through ctx.rest; nothing here talks to Tripo or reads the disk.
+import * as sdk from '@hermes/plugin-sdk'
 import { host } from '@hermes/plugin-sdk'
 import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
@@ -1193,15 +1194,11 @@ export default {
       }
     })
 
-    ctx.register({
-      id: 'library',
-      area: 'panes',
-      title: 'Tripo',
-      data: { placement: 'right', width: '380px' },
-      render: () => <LibraryPane ctx={ctx} />
-    })
-    // One library tab: opening it again re-fronts the same tab and switches it to the asked-for view,
-    // instead of stacking a second "Tripo" tab beside the first.
+    // The library opens on demand, as one tab: in the redesign it docks into the right-hand tool panel
+    // beside Overview and Files (`surface: 'tool-panel'`), in classic it is a workspace tab (older hosts
+    // ignore the option). Opening it again re-fronts the same tab and switches it to the asked-for view.
+    // It is not a standing `panes` contribution: the redesign keeps a right-placed plugin pane on every
+    // page (Hermes Market and Settings included), and closing a plugin's only pane disables the plugin.
     const listeners = new Set()
     const tabRequests = {
       current: 'account',
@@ -1217,6 +1214,9 @@ export default {
       if (typeof host.openWorkspace === 'function') {
         host.openWorkspace('hermes-tripo:library', {
           title: 'Tripo',
+          surface: 'tool-panel',
+          minWidth: '22rem',
+          tabLead: sdk.Codicon ? () => <sdk.Codicon name="package" size="0.875rem" /> : undefined,
           render: () => <LibraryPane ctx={ctx} initialTab={tab} tabRequests={tabRequests} />
         })
       }

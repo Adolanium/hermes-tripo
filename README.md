@@ -70,7 +70,8 @@ In **Hermes Desktop** the result lands in the conversation itself. The agent wri
 Elsewhere the agent uses what the surface has: on **Telegram, Discord, Slack** and other chats it posts the preview
 render and the model file as attachments after a download; in the **CLI and TUI** it gives the saved paths.
 
-The **Tripo library** pane (in the layout menu, or ⌘K → "Open Tripo library") has two tabs:
+The **Tripo library** pane (⌘K → "Open Tripo library", or click the credits chip) has two tabs. It opens in the
+right-hand side panel beside Overview in the redesigned Desktop, and as a workspace tab in the classic one:
 
 - **Tripo account** lists your recent tasks with thumbnails. Pick one to open it in the viewer and see where it came
   from: the steps behind it (3D model → Rig → Animation), the prompt, and **Open chat**, which takes you back to the
@@ -219,7 +220,7 @@ TRIPO_API_KEY=tsk_...
 
 For the 3D viewer, turn on the **Desktop** switch for Tripo in Hermes Desktop under **Hermes Market → Plugins**
 (**Capabilities → Plugins** in the classic interface). Like every Desktop plugin half, it ships switched off. Open the
-library from the command palette (**Open Tripo library**), the credits chip, or the Tripo pane in the right panel.
+library from the command palette (**Open Tripo library**) or the credits chip.
 
 Hermes Tripo needs Hermes Agent 0.21.6 or later. Start a new chat, then ask:
 
