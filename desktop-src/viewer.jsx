@@ -6,6 +6,7 @@
 // library pane shows where each task came from. A status-bar chip shows the Tripo balance and what
 // the focused chat has spent. Data comes from this package's own backend (dashboard/plugin_api.py)
 // through ctx.rest; nothing here talks to Tripo or reads the disk.
+import * as sdk from '@hermes/plugin-sdk'
 import { host } from '@hermes/plugin-sdk'
 import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
@@ -37,7 +38,7 @@ const CSS = `
 @keyframes htv-slide{0%{transform:translateX(-100%)}100%{transform:translateX(290%)}}
 .htv-preview{max-width:100%;max-height:100%;object-fit:contain}
 .htv-foot{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 8px;border-top:1px solid var(--ui-stroke-secondary,color-mix(in srgb,currentColor 12%,transparent))}
-.htv-meta{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.htv-meta{flex:1 1 9rem;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .htv-btn{border:0;background:transparent;color:inherit;font:inherit;padding:3px 7px;border-radius:6px;cursor:pointer;opacity:.75}
 .htv-btn:hover{opacity:1;background:color-mix(in srgb,currentColor 9%,transparent)}
 .htv-btn[aria-pressed="true"]{opacity:1;background:color-mix(in srgb,var(--accent,#7c6cff) 22%,transparent)}
@@ -51,7 +52,7 @@ const CSS = `
 .htv-menu-head{padding:8px 8px 4px;font-size:11px;letter-spacing:.02em;color:var(--ui-text-tertiary,color-mix(in srgb,currentColor 55%,transparent))}
 .htl{height:100%;min-height:0;display:flex;flex-direction:column;color:var(--ui-text-primary,inherit);font:12px/1.4 var(--font-sans,system-ui)}
 .htl *{box-sizing:border-box}
-.htl-head{display:flex;align-items:center;gap:8px;padding:10px 12px 8px;font-weight:600;font-size:13px}
+.htl-head{display:flex;align-items:center;gap:8px;min-height:40px;padding:8px 12px 6px;font-weight:600;font-size:13px}
 .htl-head span{flex:1}
 .htl-body{flex:1;min-height:0;overflow:auto;padding:0 10px 12px}
 .htl-body .htv{margin:0 0 10px;max-width:none}
@@ -1019,8 +1020,10 @@ function LocalModels({ ctx }) {
 }
 
 /** Recent Tripo tasks on this account, and model files on this machine; pick one to open it. */
-function LibraryPane({ ctx, initialTab = 'account' }) {
-  const [tab, setTab] = useState(initialTab)
+function LibraryPane({ ctx, initialTab = 'account', tabRequests }) {
+  const [tab, setTab] = useState(() => tabRequests?.current || initialTab)
+  // The palette and the credits chip reuse one library tab and ask it to switch here.
+  useEffect(() => tabRequests?.listen(setTab), [tabRequests])
   const [state, setState] = useState({ loading: true, items: [] })
   const [selected, setSelected] = useState(null)
   const [token, setToken] = useState(0)
@@ -1054,10 +1057,10 @@ function LibraryPane({ ctx, initialTab = 'account' }) {
         )}
       </div>
       <div className="htl-tabs" role="tablist">
-        <button type="button" role="tab" className="htv-btn" aria-pressed={tab === 'account'} onClick={() => setTab('account')}>
+        <button type="button" role="tab" className="htv-btn" aria-selected={tab === 'account'} aria-pressed={tab === 'account'} onClick={() => setTab('account')}>
           Tripo account
         </button>
-        <button type="button" role="tab" className="htv-btn" aria-pressed={tab === 'local'} onClick={() => setTab('local')}>
+        <button type="button" role="tab" className="htv-btn" aria-selected={tab === 'local'} aria-pressed={tab === 'local'} onClick={() => setTab('local')}>
           On this machine
         </button>
       </div>
@@ -1191,16 +1194,31 @@ export default {
       }
     })
 
-    ctx.register({
-      id: 'library',
-      area: 'panes',
-      title: 'Tripo',
-      data: { placement: 'right', width: '380px' },
-      render: () => <LibraryPane ctx={ctx} />
-    })
+    // The library opens on demand, as one tab: in the redesign it docks into the right-hand tool panel
+    // beside Overview and Files (`surface: 'tool-panel'`), in classic it is a workspace tab (older hosts
+    // ignore the option). Opening it again re-fronts the same tab and switches it to the asked-for view.
+    // It is not a standing `panes` contribution: the redesign keeps a right-placed plugin pane on every
+    // page (Hermes Market and Settings included), and closing a plugin's only pane disables the plugin.
+    const listeners = new Set()
+    const tabRequests = {
+      current: 'account',
+      listen(fn) {
+        listeners.add(fn)
+        return () => listeners.delete(fn)
+      }
+    }
+    ctx.onDispose(() => listeners.clear())
     const openLibrary = (tab = 'account') => {
+      tabRequests.current = tab
+      for (const fn of listeners) fn(tab)
       if (typeof host.openWorkspace === 'function') {
-        host.openWorkspace(`hermes-tripo:library:${tab}`, { title: 'Tripo', render: () => <LibraryPane ctx={ctx} initialTab={tab} /> })
+        host.openWorkspace('hermes-tripo:library', {
+          title: 'Tripo',
+          surface: 'tool-panel',
+          minWidth: '22rem',
+          tabLead: sdk.Codicon ? () => <sdk.Codicon name="package" size="0.875rem" /> : undefined,
+          render: () => <LibraryPane ctx={ctx} initialTab={tab} tabRequests={tabRequests} />
+        })
       }
     }
     ctx.register({
