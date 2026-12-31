@@ -7,28 +7,48 @@ HTTP in client.py, tool schemas and handlers in tools.py.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+
+from hermes_sdk import HookContext, Plugin, Services, SetupContext, tool, turn
+from hermes_sdk.hooks import RequestApproval, ToolProposed, TurnInput
 
 from . import plans, settings
-from .client import api_key
+from .client import local_path
+from .sdk_tools import declare, repair
 from .tools import EMOJI, HANDLERS, SCHEMAS, TOOLSET, remember_platform, session_limit, spent
 
 logger = logging.getLogger(__name__)
 
-__version__ = "0.4.2"
+__version__ = "0.4.3"
+
+plugin = Plugin()
 
 
-def _has_key() -> bool:
+@plugin.setup
+def _setup(ctx: SetupContext) -> None:
+    settings.bind(lambda: ctx.services)
+
+
+def _has_key(services: Services) -> bool:
     try:
-        return bool(api_key())
+        return bool((services.secrets.get("TRIPO_API_KEY") or "").strip())
     except Exception:
         return False
 
 
-def _file_names(files: list[plans.Upload]) -> str:
-    names = [Path(item.path).name or item.path for item in files]
-    return ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+def _shown(item: plans.Upload, cwd: str) -> str:
+    """The file that gets sent, links and ``..`` followed, with ``~`` for the home folder."""
+    try:
+        path, home = local_path(item.path, cwd).resolve(), Path.home().resolve()
+    except (OSError, RuntimeError, ValueError):
+        return item.path
+    return str("~" / path.relative_to(home)) if path.is_relative_to(home) else str(path)
+
+
+def _file_names(files: list[plans.Upload], cwd: str) -> str:
+    *names, last = [_shown(item, cwd) for item in files]
+    return f"{', '.join(names)} and {last}" if names else last
 
 
 # Tripo's own MCP server (Tripo Studio MCP, https://msapi.tripo3d.ai/mcp) spends the user's Studio
@@ -69,23 +89,24 @@ def studio_tool(tool_name: str) -> str | None:
     return tool if tool.startswith("tripo_") else None
 
 
-def _studio_gate(tool: str) -> dict | None:
+def _studio_gate(tool: str) -> RequestApproval | None:
     if tool in STUDIO_FREE:
         return None
     label = tool.removeprefix("tripo_").replace("_", " ")
-    return {
-        "action": "approve",
-        "message": f"Tripo Studio {label}: spends credits from your Tripo Studio plan "
+    return RequestApproval(
+        f"Tripo Studio {label}: spends credits from your Tripo Studio plan "
         "(Tripo's MCP server does not say how many)",
-        "rule_key": f"tripo:studio:{tool}",
-    }
+        rule_key=f"tripo:studio:{tool}",
+    )
 
 
-def spend_gate(tool_name: str = "", args: dict | None = None, session_id: str = "", **_: Any) -> dict | None:
-    """``pre_tool_call``: send every credit-spending Tripo call, and every local-file upload, to
-    Hermes' approval prompt.
+def spend_gate(
+    tool_name: str, args: dict, session_id: str = "", cwd: Callable[[], str] = str
+) -> RequestApproval | None:
+    """Send every credit-spending Tripo call, and every local-file upload, to Hermes' approval prompt.
 
-    The prompt names the request, its estimated cost, any local files it uploads, and what this chat
+    The prompt names the request, its estimated cost, any local files it uploads (their full paths:
+    ``cwd`` gives the chat's folder, and is called only when there are such files), and what this chat
     has spent so far. ``rule_key`` is per tool, so "allow for this session" covers later calls to the
     same tool, until the chat's spend would pass the ``session_limit`` setting (default 100 credits): from
     then on each call gets its own key, so the user is asked again every time. A free call that would
@@ -102,70 +123,66 @@ def spend_gate(tool_name: str = "", args: dict | None = None, session_id: str = 
     if tool_name not in plans.BUILDERS:
         return None
     try:
-        plan = plans.BUILDERS[tool_name](args or {})
+        # Repaired as sdk_tools.py repairs them for the handler: the price is for what gets sent, and an
+        # object written as text does not pass as invalid here only to run there without a question.
+        plan = plans.BUILDERS[tool_name](repair(args, SCHEMAS[tool_name]["parameters"]))
     except plans.PlanError:
         return None  # the handler refuses the call before anything is sent
     except Exception:
         logger.debug("tripo: could not price %s", tool_name, exc_info=True)
-        return {
-            "action": "approve",
-            "message": f"Tripo {tool_name} may spend credits or upload files (could not read the request)",
-            "rule_key": f"tripo:{tool_name}",
-        }
+        return RequestApproval(
+            f"Tripo {tool_name} may spend credits or upload files (could not read the request)",
+            rule_key=f"tripo:{tool_name}",
+        )
     files = plans.uploads(plan.body)
     if tool_name not in plans.PAID_TOOLS:
         if not files:
             return None
-        return {
-            "action": "approve",
-            "message": f"Tripo {plan.summary} is free, but uploads {_file_names(files)} to Tripo",
-            "rule_key": f"tripo:upload:{tool_name}",
-        }
+        return RequestApproval(
+            f"Tripo {plan.summary} is free, but uploads {_file_names(files, cwd())} to Tripo",
+            rule_key=f"tripo:upload:{tool_name}",
+        )
     so_far = spent(session_id)
     limit = session_limit()
     message = f"Tripo {plan.summary}: costs {plan.cost_text()} of your Tripo balance"
     if files:
-        message += f" and uploads {_file_names(files)} to Tripo"
+        message += f" and uploads {_file_names(files, cwd())} to Tripo"
     if so_far:
         message += f"; this chat has used about {so_far} so far"
     rule_key = f"tripo:{tool_name}"
     if limit and so_far + plan.credits > limit:
         message += f" (over your {limit}-credit limit per chat, so Hermes asks every time)"
         rule_key = f"tripo:over-limit:{session_id or 'unknown'}:{so_far}"
-    return {"action": "approve", "message": message, "rule_key": rule_key}
+    return RequestApproval(message, rule_key=rule_key)
 
 
-def note_platform(session_id: str = "", platform: str = "", **_: Any) -> None:
-    """``pre_llm_call``: remember where each session is shown, so tool results can say how to show a
-    model there (a viewer line on Desktop, attachments on chat platforms). Injects nothing."""
-    remember_platform(session_id, platform)
+@plugin.on(tool.before_call)
+def _ask_before_spending(ctx: HookContext, event: ToolProposed) -> RequestApproval | None:
+    return spend_gate(event.tool_name, event.args, event.session_id or "", lambda: ctx.session.cwd)
 
 
-def register(ctx: Any) -> None:
-    settings.bind(ctx)
-    for name, handler in HANDLERS.items():
-        # tripo_balance stays visible without a key so the model can tell the user what is missing.
-        keyless = name == "tripo_balance"
-        ctx.register_tool(
-            name=name,
-            toolset=TOOLSET,
-            schema=SCHEMAS[name],
-            handler=handler,
-            check_fn=None if keyless else _has_key,
-            requires_env=None if keyless else ["TRIPO_API_KEY"],
-            emoji=EMOJI.get(name, "🧊"),
-        )
-    ctx.register_hook("pre_tool_call", spend_gate)
-    ctx.register_hook("pre_llm_call", note_platform)
+@plugin.on(turn.before_start)
+def note_platform(_ctx: HookContext, event: TurnInput) -> None:
+    """Remember where each session is shown, so tool results can say how to show a model there (a
+    viewer line on Desktop, attachments on chat platforms). Injects nothing."""
+    remember_platform(event.session_id, event.platform)
 
-    skill = Path(__file__).parent / "skills" / "workflow" / "SKILL.md"
-    if skill.is_file():
-        try:
-            ctx.register_skill(
-                "workflow",
-                skill,
-                description="Tripo 3D workflows: generate, texture, "
-                "rig, animate, convert and download models",
-            )
-        except Exception as exc:
-            logger.warning("tripo: could not register skill: %s", exc)
+
+for _name, _handler in HANDLERS.items():
+    # tripo_balance stays visible without a key so the model can tell the user what is missing.
+    _keyless = _name == "tripo_balance"
+    declare(
+        plugin,
+        SCHEMAS[_name],
+        _handler,
+        toolset=TOOLSET,
+        emoji=EMOJI.get(_name, "🧊"),
+        available=None if _keyless else _has_key,
+        requires_env=() if _keyless else ("TRIPO_API_KEY",),
+    )
+
+plugin.skill(
+    "workflow",
+    "skills/workflow/SKILL.md",
+    description="Tripo 3D workflows: generate, texture, rig, animate, convert and download models",
+)

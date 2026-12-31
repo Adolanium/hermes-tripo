@@ -4,6 +4,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from hermes_sdk.hooks import RequestApproval
 
 from hermes_plugins import tripo as plugin
 from hermes_plugins.tripo import tools
@@ -22,9 +23,9 @@ def test_gate_asks_for_paid_calls_with_the_estimated_cost():
     directive = plugin.spend_gate(
         tool_name="tripo_generate_model", args={"image": "https://e.x/a.png", "texture_quality": "detailed"}
     )
-    assert directive["action"] == "approve"
-    assert "about 50 credits" in directive["message"]
-    assert directive["rule_key"] == "tripo:tripo_generate_model"
+    assert isinstance(directive, RequestApproval)
+    assert "about 50 credits" in directive.message
+    assert directive.rule_key == "tripo:tripo_generate_model"
 
 
 def test_gate_ignores_free_calls_and_other_tools():
@@ -42,12 +43,12 @@ def test_gate_leaves_invalid_calls_to_the_handler(tripo):
 
 def test_gate_asks_for_tripo_studio_mcp_calls_that_spend():
     directive = plugin.spend_gate(tool_name="mcp__tripo__tripo_text_to_model", args={"prompt": "a chair"})
-    assert directive["action"] == "approve"
-    assert directive["message"].startswith("Tripo Studio text to model: spends credits")
-    assert directive["rule_key"] == "tripo:studio:tripo_text_to_model"
+    assert isinstance(directive, RequestApproval)
+    assert directive.message.startswith("Tripo Studio text to model: spends credits")
+    assert directive.rule_key == "tripo:studio:tripo_text_to_model"
     # Whatever the user named the server, and for a tool Tripo adds after this release.
     for name in ("mcp__my_tripo__studio__tripo_rig_model", "mcp__tripo__tripo_some_new_tool"):
-        assert plugin.spend_gate(tool_name=name, args={})["action"] == "approve"
+        assert isinstance(plugin.spend_gate(tool_name=name, args={}), RequestApproval)
 
 
 def test_gate_lets_free_tripo_studio_mcp_calls_and_other_servers_through():
@@ -86,10 +87,10 @@ def test_local_image_is_uploaded_then_referenced(tripo, tmp_path):
     assert tripo.bodies("/v3/generation/image-to-model")[0]["input"] == "file_123"
 
 
-def test_relative_paths_resolve_against_the_working_folder(tripo, tmp_path, monkeypatch):
-    from hermes_plugins.tripo import client as client_mod
+def test_relative_paths_resolve_against_the_working_folder(tripo, tmp_path):
+    def call(tool, **args):
+        return json.loads(tools.HANDLERS[tool](args, cwd=str(tmp_path)))
 
-    monkeypatch.setattr(client_mod, "working_folder", lambda: tmp_path)
     (tmp_path / "photos").mkdir()
     (tmp_path / "photos" / "mug.png").write_bytes(b"PNG fake")
     tripo.on("POST", "/v3/files", {"file_token": "file_rel"})
@@ -209,29 +210,17 @@ def test_balance_and_usage(tripo):
 # -- registration ---------------------------------------------------------------------------------
 
 
-class FakeContext:
-    def __init__(self):
-        self.tools, self.hooks, self.skills = {}, {}, {}
-
-    def register_tool(self, name, toolset, schema, handler, **kwargs):
-        assert schema["name"] == name and toolset == "tripo"
-        self.tools[name] = kwargs
-
-    def register_hook(self, name, fn):
-        self.hooks[name] = fn
-
-    def register_skill(self, name, path, description=""):
-        self.skills[name] = Path(path)
-
-
 def test_registration_matches_the_manifest():
-    ctx = FakeContext()
-    plugin.register(ctx)
+    declared = {tool.name: tool for tool in plugin.plugin.tools}
+    for name, tool in declared.items():
+        assert {"name": name, **tool.schema} == tools.SCHEMAS[name] and tool.toolset == "tripo"
+    hooks = [subscription.hook.name for subscription in plugin.plugin.subscriptions]
+    skills = {item.name: item.resolve(PLUGIN_DIR) for item in plugin.plugin.extensions}
     manifest = (PLUGIN_DIR / "plugin.yaml").read_text(encoding="utf-8")
     listed = re.findall(r"^  - (\w+)$", manifest, re.MULTILINE)
-    assert sorted(listed) == sorted([*ctx.tools, *ctx.hooks])
-    assert ctx.skills["workflow"].is_file()
-    assert ctx.tools["tripo_balance"]["check_fn"] is None
+    assert sorted(listed) == sorted([*declared, *hooks])
+    assert skills["workflow"].is_file()
+    assert declared["tripo_balance"].available is None
     assert f'version: "{plugin.__version__}"' in manifest
 
 

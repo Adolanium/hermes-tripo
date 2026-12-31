@@ -341,7 +341,7 @@ _TEXT_ONLY = frozenset({"cli", "tui"})
 _NOT_CHAT = frozenset({"", "local", "cron", "api_server", "acp", "webhook"})
 
 
-# session_id -> platform, filled by the pre_llm_call hook (see __init__.py). Bounded: a long-lived
+# session_id -> platform, filled by the turn.before_start hook (see __init__.py). Bounded: a long-lived
 # gateway sees many sessions, and only the live ones matter.
 _PLATFORMS: OrderedDict[str, str] = OrderedDict()
 _PLATFORMS_MAX = 512
@@ -445,14 +445,14 @@ def _task_view(data: dict, session_id: str = "") -> dict:
 def _create_handler(tool: str) -> Callable[..., str]:
     build = plans.BUILDERS[tool]
 
-    def handler(args: dict, session_id: str = "", **_: Any) -> str:
+    def handler(args: dict, session_id: str = "", cwd: str = "", **_: Any) -> str:
         try:
             plan = build(args or {})
         except plans.PlanError as exc:
             return _err(f"{exc}. Nothing was sent and no credits were spent.")
         try:
             with Client() as client:
-                body = client.resolve(plan.body)
+                body = client.resolve(plan.body, cwd)
                 task_id = client.create(plan.endpoint, body)
         except TripoError as exc:
             return _err(str(exc), code=exc.code)
@@ -533,14 +533,14 @@ def _tail(key: str, url: str) -> str:
     return f"_{key.removesuffix('_url')}{_extension(url, '.bin')}"
 
 
-def tripo_download(args: dict, session_id: str = "", **_: Any) -> str:
+def tripo_download(args: dict, session_id: str = "", cwd: str = "", **_: Any) -> str:
     args = args or {}
     task_id = str(args.get("task_id") or "").strip()
     if not task_id:
         return _err("task_id is required")
     raw_dir = str(args.get("save_dir") or "").strip()
     if raw_dir:
-        target_dir = local_path(raw_dir)
+        target_dir = local_path(raw_dir, cwd)
     else:
         target_dir = _default_dir(task_id)
     stem = _SAFE_NAME.sub("_", str(args.get("name") or task_id)).strip("._") or "tripo_model"

@@ -5,9 +5,10 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import sys
-import types
 from pathlib import Path
+from types import ModuleType, SimpleNamespace
 
 import httpx
 import pytest
@@ -20,7 +21,7 @@ def _load():
     if MODULE in sys.modules:
         return sys.modules[MODULE]
     if "hermes_plugins" not in sys.modules:
-        parent = types.ModuleType("hermes_plugins")
+        parent = ModuleType("hermes_plugins")
         parent.__path__ = []  # type: ignore[attr-defined]
         sys.modules["hermes_plugins"] = parent
     spec = importlib.util.spec_from_file_location(
@@ -70,9 +71,17 @@ class FakeTripo:
 
 @pytest.fixture(autouse=True)
 def hermes_home(tmp_path, monkeypatch):
-    """Every test gets its own HERMES_HOME, so the task history and caches never touch a real one."""
+    """Every test gets its own HERMES_HOME, so the task history and caches never touch a real one. What
+    Hermes would hand the plugin comes from the environment, read on every use as in Hermes."""
     home = tmp_path / "hermes-home"
     monkeypatch.setenv("HERMES_HOME", str(home))
+    sys.modules[f"{MODULE}.settings"].bind(
+        lambda: SimpleNamespace(
+            settings=SimpleNamespace(get=lambda key, default=None: default),
+            secrets=SimpleNamespace(get=os.environ.get),
+            profile_home=Path(os.environ["HERMES_HOME"]),
+        )
+    )
     return home
 
 

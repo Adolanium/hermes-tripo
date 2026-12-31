@@ -13,19 +13,34 @@ from pathlib import Path
 from fastapi import APIRouter
 
 # Load the plugin package under a private name: the agent loader's module name is its own business.
+# Hermes runs this file again after an update, so the previous version's modules go first.
 _ROOT = Path(__file__).resolve().parents[1]
 _NAME = "_hermes_tripo_http"
-if _NAME not in sys.modules:
-    _spec = importlib.util.spec_from_file_location(
-        _NAME, _ROOT / "__init__.py", submodule_search_locations=[str(_ROOT)]
-    )
-    _module = importlib.util.module_from_spec(_spec)
-    sys.modules[_NAME] = _module
-    _spec.loader.exec_module(_module)
+for _old in [name for name in sys.modules if name == _NAME or name.startswith(_NAME + ".")]:
+    del sys.modules[_old]
+_spec = importlib.util.spec_from_file_location(
+    _NAME, _ROOT / "__init__.py", submodule_search_locations=[str(_ROOT)]
+)
+_module = importlib.util.module_from_spec(_spec)
+sys.modules[_NAME] = _module
+_spec.loader.exec_module(_module)
 client = importlib.import_module(_NAME + ".client")
 viewer = importlib.import_module(_NAME + ".viewer")
 
-router = APIRouter()
+routes = APIRouter()
+
+
+class _Backend:
+    """Hermes mounts the router ``build_router`` returns."""
+
+    def build_router(self, dashboard):
+        # The package's setup never runs in this copy. ``dashboard.services`` belong to the profile of
+        # the request being answered, so they are looked up on every use.
+        client.settings.bind(lambda: dashboard.services)
+        return routes
+
+
+dashboard_backend = _Backend()
 
 
 def _answer(work):
@@ -44,57 +59,57 @@ def _local(work):
         return {"ok": False, "error": str(exc), "status": exc.status}
 
 
-@router.get("/task/{task_id}")
+@routes.get("/task/{task_id}")
 def task(task_id: str):
     return _answer(lambda tripo: viewer.task_state(tripo, task_id))
 
 
-@router.get("/model/{task_id}")
+@routes.get("/model/{task_id}")
 def model(task_id: str, chunk: int = 0):
     return _answer(lambda tripo: viewer.model_chunk(tripo, task_id, chunk))
 
 
-@router.get("/preview/{task_id}")
+@routes.get("/preview/{task_id}")
 def preview(task_id: str):
     return _answer(lambda tripo: viewer.preview(tripo, task_id))
 
 
-@router.post("/save/{task_id}")
+@routes.post("/save/{task_id}")
 def save(task_id: str, body: dict | None = None):
     name = (body or {}).get("name") if isinstance(body, dict) else ""
     return _answer(lambda tripo: viewer.save_original(tripo, task_id, name if isinstance(name, str) else ""))
 
 
-@router.get("/library")
+@routes.get("/library")
 def library():
     return _answer(viewer.library)
 
 
-@router.get("/history/{task_id}")
+@routes.get("/history/{task_id}")
 def provenance(task_id: str):
     return _local(lambda: viewer.provenance(task_id))
 
 
-@router.get("/local")
+@routes.get("/local")
 def local_models():
     return _local(viewer.local_models)
 
 
-@router.get("/local/model")
+@routes.get("/local/model")
 def local_model(path: str = "", chunk: int = 0):
     return _local(lambda: viewer.local_chunk(path, chunk))
 
 
-@router.get("/balance")
+@routes.get("/balance")
 def balance():
     return _answer(viewer.balance)
 
 
-@router.get("/spend")
+@routes.get("/spend")
 def spend(session: str = ""):
     return _local(lambda: viewer.spend(session))
 
 
-@router.get("/settings")
+@routes.get("/settings")
 def settings():
     return _local(viewer.preferences)
