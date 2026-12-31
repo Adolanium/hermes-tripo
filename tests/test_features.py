@@ -1,7 +1,10 @@
 import json
+import os
+from pathlib import Path
 
 import httpx
 import pytest
+from hermes_sdk.hooks import RequestApproval
 
 from hermes_plugins import tripo as plugin
 from hermes_plugins.tripo import plans, tools, viewer
@@ -102,21 +105,21 @@ def test_spend_limit_forces_a_fresh_prompt(tripo, monkeypatch):
     session = "limit-chat"
     args = {"prompt": "a chest"}  # 20 credits
     first = plugin.spend_gate(tool_name="tripo_generate_model", args=args, session_id=session)
-    assert first["rule_key"] == "tripo:tripo_generate_model" and "so far" not in first["message"]
+    assert first.rule_key == "tripo:tripo_generate_model" and "so far" not in first.message
     tripo.on("POST", "/v3/generation/text-to-model", {"task_id": "task_a"})
     for _ in range(2):
         json.loads(tools.HANDLERS["tripo_generate_model"](args, session_id=session))
     assert tools.spent(session) == 40
     over = plugin.spend_gate(tool_name="tripo_generate_model", args=args, session_id=session)
-    assert "used about 40 so far" in over["message"] and "50-credit limit" in over["message"]
-    assert over["rule_key"].startswith("tripo:over-limit:") and over["rule_key"] != first["rule_key"]
+    assert "used about 40 so far" in over.message and "50-credit limit" in over.message
+    assert over.rule_key.startswith("tripo:over-limit:") and over.rule_key != first.rule_key
 
 
 def test_spend_limit_can_be_turned_off(monkeypatch):
     monkeypatch.setenv("TRIPO_SESSION_LIMIT", "0")
     tools.record_spend("big-spender", 500)
     directive = plugin.spend_gate(tool_name="tripo_rig", args={"input": UUID}, session_id="big-spender")
-    assert directive["rule_key"] == "tripo:tripo_rig" and "used about 500" in directive["message"]
+    assert directive.rule_key == "tripo:tripo_rig" and "used about 500" in directive.message
     monkeypatch.setenv("TRIPO_SESSION_LIMIT", "nonsense")
     assert tools.session_limit() == tools.DEFAULT_SESSION_LIMIT
 
@@ -216,12 +219,49 @@ def test_download_never_overwrites_and_keeps_a_batch_together(tripo, tmp_path):
     assert second["saved"][0]["path"] == str(tmp_path / "robot (3).glb")
 
 
-def test_free_calls_that_upload_a_local_file_ask_first():
+@pytest.fixture
+def me(tmp_path, monkeypatch):
+    """The user's home folder, beside the files of a test and not around them."""
+    home = tmp_path.resolve() / "me"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))  # its name on Windows
+    return home
+
+
+def test_free_calls_that_upload_a_local_file_ask_first(tmp_path, me):
+    glb, png = (str(tmp_path.resolve() / name) for name in ("hero.glb", "mug.png"))
     assert plugin.spend_gate(tool_name="tripo_rig_check", args={"input": UUID}) is None
-    directive = plugin.spend_gate(tool_name="tripo_rig_check", args={"input": "/home/me/hero.glb"})
-    assert directive["action"] == "approve" and "free, but uploads hero.glb" in directive["message"]
-    assert directive["rule_key"] == "tripo:upload:tripo_rig_check"
-    paid = plugin.spend_gate(tool_name="tripo_generate_model", args={"image": "/home/me/mug.png"})
-    assert "uploads mug.png to Tripo" in paid["message"]
+    directive = plugin.spend_gate(tool_name="tripo_rig_check", args={"input": glb})
+    assert isinstance(directive, RequestApproval)
+    assert f"free, but uploads {glb} to Tripo" in directive.message
+    assert directive.rule_key == "tripo:upload:tripo_rig_check"
+    paid = plugin.spend_gate(tool_name="tripo_generate_model", args={"image": png})
+    assert f"uploads {png} to Tripo" in paid.message
     views = plans.uploads(plans.generate_model({"views": {"front": "/a/f.png", "back": "/a/b.png"}}).body)
     assert [item.path for item in views] == ["/a/f.png", "/a/b.png"]
+
+
+def test_the_question_shows_the_full_path_of_each_file(tmp_path, me):
+    photos, disk = me / "photos", tmp_path.resolve() / "disk"
+    photos.mkdir(parents=True)
+    disk.mkdir()
+
+    def ask(folder, **args):
+        gate = plugin.spend_gate("tripo_generate_model", args, "chat", lambda: str(folder))
+        return gate.message.partition(" and uploads ")[2]
+
+    assert ask(photos, image="mug.png") == f"{Path('~/photos/mug.png')} to Tripo"
+    assert ask(disk, image="mug.png") == f"{disk / 'mug.png'} to Tripo"
+    assert ask(photos, image="../notes/mug.png") == f"{Path('~/notes/mug.png')} to Tripo"
+    views = {"front": "f.png", "left": "~/l.png", "back": str(disk / "b.png"), "right": "r.png"}
+    shown = [Path("~/photos/f.png"), Path("~/l.png"), disk / "b.png", Path("~/photos/r.png")]
+    asked = ask(photos, views=views)
+    assert all(str(path) in asked for path in shown) and asked.count(", ") == 2 and asked.count(" and ") == 1
+
+
+@pytest.mark.skipif(os.name == "nt", reason="making a link needs extra rights on Windows")
+def test_the_question_shows_where_a_link_leads(tmp_path, me):
+    (tmp_path / "scan.png").write_bytes(b"x")
+    (tmp_path / "mug.png").symlink_to(tmp_path / "scan.png")
+    gate = plugin.spend_gate("tripo_generate_model", {"image": "mug.png"}, cwd=lambda: str(tmp_path))
+    assert f"uploads {tmp_path.resolve() / 'scan.png'} to Tripo" in gate.message

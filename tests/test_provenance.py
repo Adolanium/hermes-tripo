@@ -3,6 +3,7 @@ import json
 import re
 import struct
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -200,19 +201,11 @@ def test_settings_win_over_env_and_defaults(monkeypatch, tmp_path):
     assert viewer.preferences()["auto_spin"] is True
 
 
-def test_settings_read_the_plugin_context_when_hermes_loads_it(monkeypatch):
+def test_settings_read_the_services_hermes_hands_over(monkeypatch):
     monkeypatch.setattr(settings, "_stored", REAL_STORED)
-
-    class Ctx:
-        def get_config(self, key, default=None):
-            return {"session_limit": 0}.get(key, default)
-
-    settings.bind(Ctx())
-    try:
-        assert tools.session_limit() == 0  # 0 turns the limit off
-        assert settings.get("auto_spin", True) is True
-    finally:
-        settings.bind(None)
+    settings.bind(lambda: SimpleNamespace(settings={"session_limit": 0}))
+    assert tools.session_limit() == 0  # 0 turns the limit off
+    assert settings.get("auto_spin", True) is True
 
 
 def test_manifest_declares_the_settings_hermes_renders():

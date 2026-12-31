@@ -11,7 +11,7 @@
   Hermes Tripo gives Hermes [Tripo](https://www.tripo3d.ai)'s 3D generation: text, a photo or a few views become a textured model,
   which Hermes can then rig, animate, retopologize and convert for your engine, your AR viewer or your printer.
 
-  <sub>POWERED BY <a href="https://github.com/NousResearch/hermes-agent">HERMES AGENT</a> &nbsp;·&nbsp; COMMUNITY PLUGIN &nbsp;·&nbsp; VERSION 0.4.2</sub>
+  <sub>POWERED BY <a href="https://github.com/NousResearch/hermes-agent">HERMES AGENT</a> &nbsp;·&nbsp; COMMUNITY PLUGIN &nbsp;·&nbsp; VERSION 0.4.3</sub>
 
   <br /><br />
 
@@ -116,10 +116,10 @@ deny), and the prompt says what will run and what it costs:
 Tripo image to 3D (v3.1-20260211, textured, detailed texture): costs about 50 credits of your Tripo balance
 ```
 
-- The gate is a `pre_tool_call` hook, so the model cannot skip it. "Session" approves that tool until the session ends.
+- The gate is a `tool.before_call` hook, so the model cannot skip it. "Session" approves that tool until the session ends.
 - Free calls run without a prompt: `tripo_task`, `tripo_download`, `tripo_balance`, `tripo_rig_check`. The one
   exception is sending a file: any call that would upload a local file to Tripo asks first, free or not, and the
-  card names the files.
+  card shows the full path of each one.
 - Unattended runs (cron, `hermes chat -q`, a gateway nobody is watching) cannot approve, so paid calls are refused
   there. Cron follows your `approvals.cron_mode`.
 - Estimates follow [Tripo's price list](https://platform.tripo3d.ai/docs/billing). Tripo bills what a task actually
@@ -222,7 +222,7 @@ For the 3D viewer, turn on the **Desktop** switch for Tripo in Hermes Desktop un
 (**Capabilities → Plugins** in the classic interface). Like every Desktop plugin half, it ships switched off. Open the
 library from the command palette (**Open Tripo library**) or the credits chip.
 
-Hermes Tripo needs Hermes Agent 0.21.6 or later. Start a new chat, then ask:
+Hermes Tripo needs Hermes Agent 1.1.0 or later. Start a new chat, then ask:
 
 - "Make a low-poly treasure chest for Godot and save it in `assets/`."
 - "Turn ~/photos/mug.jpg into a 3D model."
@@ -257,11 +257,12 @@ Set `TRIPO_API_BASE=https://openapi.tripo3d.com/v3` to use Tripo's China endpoin
 
 ### Test
 
-The unit tests use an in-memory Tripo, so they make no network calls and spend nothing:
+The unit tests use an in-memory Tripo, so they make no network calls and spend nothing. They import `hermes_sdk` from a
+Hermes Agent source checkout:
 
 ```sh
-pip install httpx pytest
-pytest tests -q
+pip install httpx pydantic fastapi pytest
+PYTHONPATH=/path/to/hermes-agent pytest tests -q
 ```
 
 The contract tests run the plugin through Hermes's real plugin discovery and approval gate:
@@ -283,8 +284,8 @@ Check the plugin the same way the catalog does:
 hermes plugins validate . --install-deps
 ```
 
-CI runs the unit tests on Linux, macOS and Windows, the contract tests against Hermes 0.21.6 and 0.22.2 on Python 3.11
-and 3.13, and catalog validation against current Hermes `main`.
+CI runs the unit tests on Linux, macOS and Windows, the contract tests against Hermes 1.1.0 and 1.1.2, and catalog
+validation against current Hermes `main`.
 
 ## Privacy you can explain in one breath
 
@@ -314,7 +315,7 @@ Hermes tripo_* tools  →  openapi.tripo3d.ai (Tripo)  →  your models, saved w
   The status-bar chip reads your balance (`/v3/account/balance`) every two minutes and after each Tripo tool call.
 - **Finding Downloads.** For "Save original", the plugin asks the OS where your Downloads folder is: the Downloads
   known-folder value in the Windows registry (read only), or `XDG_DOWNLOAD_DIR` on Linux, else `~/Downloads`.
-- **Which surface you are on.** A `pre_llm_call` hook notes each session's platform (desktop, telegram, cli...) in
+- **Which surface you are on.** A `turn.before_start` hook notes each session's platform (desktop, telegram, cli...) in
   memory so results can say how to show a model there. It injects nothing into the prompt and stores nothing.
 - **Nothing else.** No shell commands, no background processes, no telemetry.
 
@@ -322,16 +323,17 @@ Hermes tripo_* tools  →  openapi.tripo3d.ai (Tripo)  →  your models, saved w
 
 | Hermes Agent | Python | Status |
 | --- | --- | --- |
-| 0.22.3 | 3.14 | Validated by hand, Desktop viewer included |
-| 0.22.2 | 3.11, 3.13 | Tested in CI and by hand, Desktop viewer included |
-| 0.21.6 (minimum) | 3.11, 3.13 | Tested in CI |
+| 1.1.2 | 3.14 | Tested in CI |
+| 1.1.0 (minimum) | 3.14 | Tested in CI |
 
-The plugin depends only on `httpx`, which Hermes already ships. It uses Tripo's v3 API; Tripo retires v2 on 2026-10-31.
+The plugin depends only on `httpx` and `pydantic`, which Hermes already ships. It uses Tripo's v3 API; Tripo retires v2 on 2026-10-31.
 
 ## Limits
 
 - Paid calls need someone to approve them, so they do not run from cron or one-shot `chat -q` unless your approval
   settings allow it.
+- In the classic CLI started in a worktree (`hermes -w`), a relative path points into the folder you started Hermes
+  from, not into the worktree; the approval card shows the full path before a file is sent.
 - Local uploads are capped at 50 MB. Pass a public URL for anything larger.
 - Smart UV takes models up to 80,000 triangles; retopologize heavier ones first.
 - The library pane shows your 60 most recent Tripo tasks and 60 local model files. "Open chat" and the prompt are

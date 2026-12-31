@@ -12,10 +12,11 @@ from urllib.parse import urlparse
 
 import httpx
 
+from . import settings
 from .plans import Upload
 
 DEFAULT_BASE = "https://openapi.tripo3d.ai/v3"
-USER_AGENT = "hermes-tripo/0.4.2"
+USER_AGENT = "hermes-tripo/0.4.3"
 TERMINAL = frozenset({"success", "failed", "cancelled", "banned", "expired"})
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp"}
@@ -34,41 +35,27 @@ class TripoError(Exception):
 
 def _secret(name: str) -> str:
     try:
-        from agent.secret_scope import get_secret
-    except ImportError:  # outside Hermes (tests, scripts)
-        return os.environ.get(name, "")
-    try:
-        return get_secret(name) or ""
-    except Exception as exc:  # e.g. no profile scope while multiplexing: fail closed, but cleanly
+        return settings.services().secrets.get(name) or ""
+    except Exception as exc:  # e.g. the plugin was switched off meanwhile: fail closed, but cleanly
         raise TripoError(f"Could not read {name}: {exc}") from exc
 
 
 def tripo_home() -> Path:
     """``<HERMES_HOME>/tripo``: default downloads and the viewer cache."""
-    try:
-        from hermes_constants import get_hermes_home
-    except ImportError:  # outside Hermes (tests, scripts)
-        return Path(os.environ.get("HERMES_HOME") or os.path.expanduser("~/.hermes")) / "tripo"
-    return Path(get_hermes_home()) / "tripo"
+    return settings.services().profile_home / "tripo"
 
 
-def working_folder() -> Path:
-    """The agent's working folder (where a relative path in a chat points), else the process cwd."""
-    try:
-        from agent.runtime_cwd import resolve_agent_cwd
-    except ImportError:  # outside Hermes (tests, scripts)
-        return Path.cwd()
-    try:
-        return Path(resolve_agent_cwd())
-    except OSError:
-        return Path.cwd()
+def working_folder(cwd: str) -> Path:
+    """The chat's working folder (where a relative path in it points), else the process cwd."""
+    folder = Path(os.path.abspath(os.path.expanduser(cwd)))
+    return folder if cwd and folder.is_dir() else Path.cwd()
 
 
-def local_path(raw: str) -> Path:
+def local_path(raw: str, cwd: str) -> Path:
     """``~`` expanded, and a relative path resolved against the agent's working folder: Desktop
     hands file attachments to the agent as workspace-relative ``@file:`` references."""
     path = Path(os.path.expanduser(raw.strip()))
-    return path if path.is_absolute() else working_folder() / path
+    return path if path.is_absolute() else working_folder(cwd) / path
 
 
 def free_stem(folder: Path, stem: str, suffixes: list[str]) -> str:
@@ -201,8 +188,8 @@ class Client:
 
     # -- files ---------------------------------------------------------------
 
-    def upload(self, item: Upload) -> str:
-        path = local_path(item.path)
+    def upload(self, item: Upload, cwd: str) -> str:
+        path = local_path(item.path, cwd)
         if not path.is_file():
             raise TripoError(f"File not found: {path}")
         allowed = IMAGE_TYPES if item.kind == "image" else MODEL_TYPES
@@ -228,14 +215,14 @@ class Client:
             raise TripoError(f"Upload of {path.name} returned no file_token")
         return str(token)
 
-    def resolve(self, value: Any) -> Any:
+    def resolve(self, value: Any, cwd: str) -> Any:
         """Replace every Upload placeholder in a request body with a file_token."""
         if isinstance(value, Upload):
-            return self.upload(value)
+            return self.upload(value, cwd)
         if isinstance(value, dict):
-            return {key: self.resolve(item) for key, item in value.items()}
+            return {key: self.resolve(item, cwd) for key, item in value.items()}
         if isinstance(value, list):
-            return [self.resolve(item) for item in value]
+            return [self.resolve(item, cwd) for item in value]
         return value
 
     # -- tasks ---------------------------------------------------------------

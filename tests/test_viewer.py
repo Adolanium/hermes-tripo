@@ -1,5 +1,6 @@
 import base64
 import json
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -89,7 +90,7 @@ def call(tool, **args):
 def test_desktop_gets_the_viewer_directive(tripo, monkeypatch):
     from hermes_plugins import tripo as plugin
 
-    plugin.note_platform(session_id="s-desk", platform="desktop")
+    plugin.note_platform(None, SimpleNamespace(session_id="s-desk", platform="desktop"))
     tripo.on("POST", "/v3/generation/text-to-model", {"task_id": "task_9"})
     tripo.on("GET", "/v3/tasks/task_9", {**DONE, "task_id": "task_9"})
     created = json.loads(tools.HANDLERS["tripo_generate_model"]({"prompt": "a chest"}, session_id="s-desk"))
